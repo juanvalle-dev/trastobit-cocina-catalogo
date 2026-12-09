@@ -11,6 +11,12 @@ public sealed class ImportOptions
     /// <summary>Etiqueta de país de Open Food Facts por la que se filtra.</summary>
     public string CountryTag { get; set; } = "en:spain";
 
+    /// <summary>
+    /// Modo catálogo: prefijos de EAN-13 que entran aunque no estén marcados en el país (84 = GS1 España).
+    /// Medido el 2026-12-09: unos 54 000 productos más (un 15 %), casi todos marcados solo en Francia.
+    /// </summary>
+    public string[] ExtraCodePrefixes { get; set; } = ["84"];
+
     /// <summary>Open Food Facts exige un User-Agent propio que identifique la app.</summary>
     public string UserAgent { get; set; } = "FoodScanner-Importer/0.1";
 

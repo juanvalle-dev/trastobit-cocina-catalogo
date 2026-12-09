@@ -34,6 +34,8 @@ public sealed class ReadStats
 {
     public long RowsRead { get; set; }
     public int RowsMatched { get; set; }
+    /// <summary>De las anteriores, las que entran solo por el prefijo del código (no marcadas en el país).</summary>
+    public int RowsMatchedByCode { get; set; }
     public int RowsMalformed { get; set; }
     public int InvalidCode { get; set; }
 }

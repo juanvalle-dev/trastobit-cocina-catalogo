@@ -4,7 +4,9 @@ namespace FoodScanner.Importer;
 
 /// <summary>
 /// Lee el volcado CSV de Open Food Facts (separado por tabuladores, sin comillas)
-/// y devuelve solo los productos del país indicado, ya validados.
+/// y devuelve solo los productos del país indicado, ya validados. Con prefijos de código (p. ej. "84", GS1 España)
+/// también entran los EAN-13 de ese prefijo aunque Open Food Facts los tenga marcados solo en otros países:
+/// son productos de fabricantes españoles que a menudo solo se etiquetaron donde se escanearon primero.
 /// Las columnas se localizan por nombre, admitiendo nombres antiguos y nuevos.
 /// </summary>
 public static class OffCsvReader
@@ -13,8 +15,10 @@ public static class OffCsvReader
     private const int MaxName = 400, MaxBrands = 400, MaxQuantity = 100, MaxMainCategory = 200,
                       MaxAllergens = 1000, MaxTraces = 1000, MaxImageUrl = 500;
 
-    public static IEnumerable<Product> Read(TextReader reader, string countryTag, ReadStats stats)
+    public static IEnumerable<Product> Read(TextReader reader, string countryTag, ReadStats stats,
+        IReadOnlyCollection<string>? codePrefixes = null)
     {
+        var prefixes = codePrefixes ?? [];
         var headerLine = reader.ReadLine()
             ?? throw new InvalidDataException("El volcado está vacío: no hay cabecera.");
 
@@ -26,7 +30,8 @@ public static class OffCsvReader
             stats.RowsRead++;
 
             // Prefiltro barato antes de partir la línea: la mayoría de filas no son del país.
-            if (!line.Contains(countryTag, StringComparison.Ordinal))
+            var maybeCountry = line.Contains(countryTag, StringComparison.Ordinal);
+            if (!maybeCountry && (prefixes.Count == 0 || (columns.Code == 0 && !prefixes.Any(px => line.StartsWith(px, StringComparison.Ordinal)))))
                 continue;
 
             var f = line.Split('\t');
@@ -36,10 +41,12 @@ public static class OffCsvReader
                 continue;
             }
 
-            if (!HasTag(f[columns.Countries], countryTag))
+            var code = f[columns.Code].Trim();
+            var byCountry = maybeCountry && HasTag(f[columns.Countries], countryTag);
+            var byCode = !byCountry && code.Length == 13 && prefixes.Any(px => code.StartsWith(px, StringComparison.Ordinal));
+            if (!byCountry && !byCode)
                 continue;
 
-            var code = f[columns.Code].Trim();
             if (!IsValidBarcode(code))
             {
                 stats.InvalidCode++;
@@ -47,6 +54,7 @@ public static class OffCsvReader
             }
 
             stats.RowsMatched++;
+            if (byCode) stats.RowsMatchedByCode++;
             yield return Map(f, columns, code);
         }
     }

@@ -34,6 +34,30 @@ public class OffCsvReaderTests
     }
 
     [Fact]
+    public void Con_prefijo_84_entran_productos_espanoles_marcados_en_otro_pais()
+    {
+        var tsv = Tsv(Header,
+            ["8410000000001", "Yogur", "en:spain", "b", "3", "0.1", "12", "", "1700000000"],
+            ["8480000000002", "Aceitunas", "en:france", "c", "3", "2.5", "0", "", "1700000000"],
+            ["8480000000003", "Sin país", "", "", "", "", "", "", "1700000000"],
+            ["3017620422003", "Crema", "en:france", "e", "4", "0.1", "56", "", "1700000000"],
+            ["84123", "Código corto", "en:france", "", "", "", "", "", "1700000000"]);
+        var stats = new ReadStats();
+
+        var products = OffCsvReader.Read(tsv, Spain, stats, ["84"]).ToList();
+
+        Assert.Equal(new[] { "8410000000001", "8480000000002", "8480000000003" }, products.Select(p => p.Code));
+        Assert.Equal(2, stats.RowsMatchedByCode);
+    }
+
+    [Fact]
+    public void Sin_prefijos_solo_cuenta_el_pais()
+    {
+        var tsv = Tsv(Header, ["8480000000002", "Aceitunas", "en:france", "c", "3", "2.5", "0", "", "1700000000"]);
+        Assert.Empty(Read(tsv));
+    }
+
+    [Fact]
     public void No_confunde_etiquetas_parecidas()
     {
         // "en:spain-islands" no es "en:spain"
