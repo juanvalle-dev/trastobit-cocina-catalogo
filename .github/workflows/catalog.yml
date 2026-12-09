@@ -1,0 +1,54 @@
+# Genera cada semana el catálogo de productos de España y lo publica como archivo de una release.
+# La app lo descarga de:
+#   https://github.com/<USUARIO>/<REPO>/releases/download/catalog-latest/catalog.db.gz
+# Importante: el repositorio debe ser PÚBLICO para que la app pueda descargarlo sin credenciales.
+# Además, la licencia ODbL de Open Food Facts pide publicar los datos derivados como abiertos.
+
+name: Catálogo semanal
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"   # lunes a las 03:17 UTC
+  workflow_dispatch: {}     # también se puede lanzar a mano desde GitHub
+
+permissions:
+  contents: write
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Tests
+        run: |
+          dotnet test tests/FoodScanner.Scoring.Tests -c Release
+          dotnet test tests/FoodScanner.Importer.Tests -c Release
+
+      - name: Generar catálogo
+        run: >
+          dotnet run --project src/FoodScanner.Importer -c Release --
+          --catalog "${{ github.workspace }}/out/catalog.db"
+        env:
+          Import__UserAgent: "TrastobitCocina-Catalogo/1.0 (${{ github.server_url }}/${{ github.repository }})"
+          Import__DownloadDirectory: "${{ runner.temp }}/off"
+
+      - name: Comprimir
+        run: |
+          gzip -9 -k out/catalog.db
+          sha256sum out/catalog.db.gz | cut -d' ' -f1 > out/catalog.db.gz.sha256
+          ls -lh out
+
+      - name: Publicar en la release catalog-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view catalog-latest >/dev/null 2>&1 || \
+            gh release create catalog-latest --title "Catálogo de productos" \
+              --notes "Productos de España con nota. Datos de Open Food Facts (ODbL)."
+          gh release upload catalog-latest out/catalog.db.gz out/catalog.db.gz.sha256 --clobber

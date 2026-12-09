@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FoodScanner.Importer/FoodScanner.Importer.csproj" />
+    <Project Path="src/FoodScanner.Scoring/FoodScanner.Scoring.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FoodScanner.Importer.Tests/FoodScanner.Importer.Tests.csproj" />
+    <Project Path="tests/FoodScanner.Scoring.Tests/FoodScanner.Scoring.Tests.csproj" />
+  </Folder>
+</Solution>
