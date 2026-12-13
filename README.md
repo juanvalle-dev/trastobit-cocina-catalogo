@@ -1,6 +1,6 @@
-﻿# Trastobit Cocina · Catálogo de productos
+﻿# Tarvoro · Catálogo de productos
 
-Catálogo semanal de alimentos vendidos en España, con la nota de 0 a 100 de **Trastobit Cocina**
+Catálogo semanal de alimentos vendidos en España, con la nota de 0 a 100 de **Tarvoro**
 (app de Trastobit para escanear alimentos y llevar la despensa: <https://trastobit.com>).
 
 La app lo descarga de la release `catalog-latest`:

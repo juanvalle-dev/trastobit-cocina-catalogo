@@ -68,4 +68,57 @@ public class NutriScoreTests
         var r = NutriScore.Compute(new() { Kind = NutriScoreKind.RedMeat, EnergyKj = 700, SaturatedFat = 3, Salt = 0.1m, Proteins = 20 });
         Assert.Equal(2, r.PositivePoints);
     }
+
+    // Casos límite comprobados con la implementación de Open Food Facts del algoritmo de 2023
+    // (lib/ProductOpener/Nutriscore.pm): umbrales con ">" salvo la proporción de saturadas en grasas, que usa ">=".
+
+    [Theory]
+    [InlineData(3.4, 0)]
+    [InlineData(3.41, 1)]
+    [InlineData(51, 14)]
+    [InlineData(52, 15)]
+    public void Los_umbrales_de_azucar_cuentan_solo_si_se_superan(double sugars, int expected) =>
+        Assert.Equal(expected, NutriScore.Compute(new() { Sugars = (decimal)sugars }).NegativePoints);
+
+    [Fact]
+    public void En_grasas_la_proporcion_de_saturadas_cuenta_desde_el_umbral()
+    {
+        // 1 g de saturadas en 10 g de grasa = 10 % justo: 1 punto; 37 kJ de saturadas no llegan a 120: 0.
+        var r = NutriScore.Compute(new() { Kind = NutriScoreKind.FatsOilsNuts, SaturatedFat = 1, Fat = 10 });
+        Assert.Equal(1, r.NegativePoints);
+    }
+
+    [Fact]
+    public void En_grasas_la_proteina_deja_de_contar_con_7_negativos()
+    {
+        // Saturadas 9 g (333 kJ: 2) y 16 % (1), sal 0,6 (3) = 6 negativos: cuenta la proteína.
+        var six = NutriScore.Compute(new() { Kind = NutriScoreKind.FatsOilsNuts, SaturatedFat = 9, Fat = 56, Salt = 0.6m, Proteins = 20 });
+        // Con sal 0,8 (4) son 7: ya no cuenta.
+        var seven = NutriScore.Compute(new() { Kind = NutriScoreKind.FatsOilsNuts, SaturatedFat = 9, Fat = 56, Salt = 0.8m, Proteins = 20 });
+        Assert.Equal(6, six.NegativePoints);
+        Assert.Equal(7, six.PositivePoints);
+        Assert.Equal(7, seven.NegativePoints);
+        Assert.Equal(0, seven.PositivePoints);
+    }
+
+    [Fact]
+    public void En_bebidas_la_proteina_cuenta_siempre()
+    {
+        // Batido de cacao: 280 kJ (6), azúcares 9,5 (8), saturadas 1,2 (1) = 15; proteína 3,2 (7): 8 -> D, no E.
+        var r = NutriScore.Compute(new() { Kind = NutriScoreKind.Beverage, EnergyKj = 280, Sugars = 9.5m, SaturatedFat = 1.2m, Salt = 0.1m, Proteins = 3.2m });
+        Assert.Equal(15, r.NegativePoints);
+        Assert.Equal(7, r.PositivePoints);
+        Assert.Equal('d', r.Grade);
+    }
+
+    [Theory]
+    [InlineData(40, 0, 0)]
+    [InlineData(50, 1, 2)]
+    [InlineData(70, 2, 4)]
+    [InlineData(81, 5, 6)]
+    public void Puntos_de_fruta_verdura_y_legumbres(int pct, int food, int beverage)
+    {
+        Assert.Equal(food, NutriScore.Compute(new() { FruitVegLegumesPercent = pct }).PositivePoints);
+        Assert.Equal(beverage, NutriScore.Compute(new() { Kind = NutriScoreKind.Beverage, FruitVegLegumesPercent = pct }).PositivePoints);
+    }
 }

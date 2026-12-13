@@ -148,6 +148,8 @@ public sealed class CatalogWriter(ScoringEngine engine, ILogger<CatalogWriter> l
         Sugars100g = p.Sugars100g,
         Salt100g = p.Salt100g,
         Fiber100g = p.Fiber100g,
+        EnergyKcal100g = p.EnergyKcal100g,
+        Proteins100g = p.Proteins100g,
     };
 
     private static void Bind(SqliteCommand cmd, Product p, int? score)

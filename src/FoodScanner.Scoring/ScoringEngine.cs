@@ -3,14 +3,16 @@ using System.Globalization;
 namespace FoodScanner.Scoring;
 
 /// <summary>
-/// Motor de puntuación v1. Nota de 0 a 100:
+/// Motor de puntuación v2. Nota de 0 a 100:
 ///   50 % calidad nutricional (Nutri-Score), 25 % procesamiento (NOVA), 25 % aditivos (riesgo EFSA).
-/// Con un aditivo de riesgo alto la nota no pasa de 49. Sin Nutri-Score, NOVA o ingredientes no hay nota.
+/// Con un aditivo de riesgo alto la nota no pasa de 49.
+/// v2 (2026-12-12): sin letra de Nutri-Score pero con tabla nutricional, se calcula; sin ingredientes o sin NOVA,
+/// nota provisional (lo que falta cuenta la mitad de sus puntos). Sin Nutri-Score ni tabla nutricional, no hay nota.
 /// Es determinista y sin estado: misma entrada y versión, misma nota.
 /// </summary>
 public sealed class ScoringEngine(AdditiveRiskTable additiveRisks)
 {
-    public const string Version = "1.0.0";
+    public const string Version = "2.0.0";
 
     public const int CapWithHighRiskAdditive = 49;
 
@@ -29,43 +31,60 @@ public sealed class ScoringEngine(AdditiveRiskTable additiveRisks)
             return Result(p, direct.score, null, null, null, capped: false, reasons);
         }
 
-        // 2. Datos mínimos
-        var missing = new List<string>();
-        if (p.NutriscoreGrade is null) missing.Add("tabla nutricional");
-        if (!p.HasIngredients) missing.Add("ingredientes");
-        if (p.NovaGroup is null && p.HasIngredients) missing.Add("grado de procesamiento");
-        if (missing.Count > 0)
+        // 2. Nutri-Score: el de Open Food Facts o, si no lo trae, calculado con la tabla nutricional. Sin él no hay nota.
+        var computed = p.NutriscoreGrade is null ? ComputeGrade(p) : null;
+        if ((p.NutriscoreGrade ?? computed) is not { } letter)
         {
+            var missing = new List<string> { "tabla nutricional" };
+            if (!p.HasIngredients) missing.Add("ingredientes");
             reasons.Add(new(ReasonKind.MissingData, ReasonEffect.Neutral, "Faltan datos: " + string.Join(", ", missing)));
             return Result(p, null, null, null, null, capped: false, reasons);
         }
 
         // 3. Nutrición (50)
-        var grade = char.ToLowerInvariant(p.NutriscoreGrade!.Value);
+        var grade = char.ToLowerInvariant(letter);
         decimal nutrition = grade switch
         {
             'a' => 50m, 'b' => 37.5m, 'c' => 25m, 'd' => 12.5m, _ => 0m,
         };
         reasons.Add(new(ReasonKind.Nutrition,
             grade <= 'b' ? ReasonEffect.Positive : grade == 'c' ? ReasonEffect.Neutral : ReasonEffect.Negative,
-            $"Nutri-Score {char.ToUpperInvariant(grade)}"));
+            computed is null ? $"Nutri-Score {char.ToUpperInvariant(grade)}" : $"Nutri-Score {char.ToUpperInvariant(grade)} (calculado con la tabla nutricional)"));
         AddNutrientReasons(p, reasons);
 
-        // 4. Procesamiento (25)
-        var nova = p.NovaGroup!.Value;
-        decimal processing = nova switch
+        // Sin ingredientes: nota provisional con la nutrición y la mitad de los otros 50 puntos (no pasa de 75).
+        if (!p.HasIngredients)
         {
-            1 => 25m, 2 => 20m, 3 => 15m, _ => 5m,
-        };
-        reasons.Add(new(ReasonKind.Processing,
-            nova <= 2 ? ReasonEffect.Positive : nova == 3 ? ReasonEffect.Neutral : ReasonEffect.Negative,
-            nova switch
+            reasons.Add(new(ReasonKind.MissingData, ReasonEffect.Neutral,
+                "Nota provisional: faltan los ingredientes, así que no se han podido valorar los aditivos ni el procesado"));
+            var provisional = (int)Math.Round(nutrition + 25m, MidpointRounding.AwayFromZero);
+            return Result(p, provisional, nutrition, null, null, capped: false, reasons, isProvisional: true);
+        }
+
+        // 4. Procesamiento (25). Sin NOVA: la mitad (12,5) y nota provisional.
+        decimal processing;
+        if (p.NovaGroup is not { } nova)
+        {
+            processing = 12.5m;
+            reasons.Add(new(ReasonKind.MissingData, ReasonEffect.Neutral, "Nota provisional: falta el grado de procesado (NOVA)"));
+        }
+        else
+        {
+            processing = nova switch
             {
-                1 => "Sin procesar o mínimamente procesado (NOVA 1)",
-                2 => "Ingrediente culinario procesado (NOVA 2)",
-                3 => "Procesado (NOVA 3)",
-                _ => "Ultraprocesado (NOVA 4)",
-            }));
+                1 => 25m, 2 => 20m, 3 => 15m, _ => 5m,
+            };
+            var estimated = p.NovaEstimated ? ", estimado por los ingredientes" : "";
+            reasons.Add(new(ReasonKind.Processing,
+                nova <= 2 ? ReasonEffect.Positive : nova == 3 ? ReasonEffect.Neutral : ReasonEffect.Negative,
+                nova switch
+                {
+                    1 => $"Sin procesar o mínimamente procesado (NOVA 1{estimated})",
+                    2 => $"Ingrediente culinario procesado (NOVA 2{estimated})",
+                    3 => $"Procesado (NOVA 3{estimated})",
+                    _ => $"Ultraprocesado (NOVA 4{estimated})",
+                }));
+        }
 
         // 5. Aditivos (25)
         int high = 0, moderate = 0;
@@ -97,8 +116,32 @@ public sealed class ScoringEngine(AdditiveRiskTable additiveRisks)
         var capped = high > 0 && total > CapWithHighRiskAdditive;
         if (capped) total = CapWithHighRiskAdditive;
 
-        return Result(p, total, nutrition, processing, additives, capped, reasons);
+        return Result(p, total, nutrition, processing, additives, capped, reasons, isProvisional: p.NovaGroup is null);
     }
+
+    /// <summary>Letra del Nutri-Score con la tabla nutricional (energía, azúcares, saturadas y sal como mínimo).</summary>
+    public static char? ComputeGrade(ScoringInput p)
+    {
+        if (p.EnergyKcal100g is not { } kcal || p.Sugars100g is not { } sugars || p.SaturatedFat100g is not { } sat || p.Salt100g is not { } salt)
+            return null;
+        if (NutriScore.NotApplicable(p.Categories)) return null;
+        return char.ToUpperInvariant(NutriScore.Compute(new NutriScoreInput
+        {
+            Kind = NutriScore.KindFor(p.Categories),
+            EnergyKj = kcal * 4.184m,
+            Sugars = sugars,
+            SaturatedFat = sat,
+            Fat = p.Fat100g,
+            Salt = salt,
+            Fiber = p.Fiber100g ?? 0,
+            Proteins = p.Proteins100g ?? 0,
+            HasSweeteners = p.Additives.Any(a => Sweeteners.Contains(AdditiveRiskTable.Normalize(a))),
+        }).Grade);
+    }
+
+    // Edulcorantes (solo cuentan en bebidas): acesulfamo K, aspartamo, ciclamato, sacarina, sucralosa, glucósidos de esteviol…
+    private static readonly HashSet<string> Sweeteners =
+        ["en:e950", "en:e951", "en:e952", "en:e954", "en:e955", "en:e960", "en:e960a", "en:e961", "en:e962", "en:e965", "en:e966", "en:e967", "en:e968"];
 
     public static string LabelFor(int? score) => score switch
     {
@@ -109,8 +152,10 @@ public sealed class ScoringEngine(AdditiveRiskTable additiveRisks)
         _ => "Malo",
     };
 
-    private static ScoreResult Result(ScoringInput p, int? score, decimal? n, decimal? pr, decimal? a, bool capped, List<ScoreReason> reasons) => new()
+    private static ScoreResult Result(ScoringInput p, int? score, decimal? n, decimal? pr, decimal? a, bool capped, List<ScoreReason> reasons,
+        bool isProvisional = false) => new()
     {
+        Provisional = isProvisional,
         Code = p.Code,
         Score = score,
         Label = LabelFor(score),

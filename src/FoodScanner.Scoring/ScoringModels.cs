@@ -14,6 +14,10 @@ public sealed record ScoringInput
     public decimal? Sugars100g { get; init; }
     public decimal? Salt100g { get; init; }
     public decimal? Fiber100g { get; init; }
+    public decimal? EnergyKcal100g { get; init; }
+    public decimal? Proteins100g { get; init; }
+    /// <summary>El NOVA no viene de Open Food Facts: se ha estimado con la lista de ingredientes.</summary>
+    public bool NovaEstimated { get; init; }
 }
 
 public enum AdditiveRisk { Low, Moderate, High }
@@ -39,6 +43,11 @@ public sealed record ScoreResult
     public decimal? ProcessingPoints { get; init; }  // sobre 25
     public decimal? AdditivePoints { get; init; }    // sobre 25
     public bool CappedByHighRiskAdditive { get; init; }
+    /// <summary>
+    /// Nota provisional: faltan los ingredientes o el grado de procesado y la parte que falta cuenta la mitad de sus
+    /// puntos. No pasa de 75 sin ingredientes. Se enseña marcada y con la invitación a completar la ficha.
+    /// </summary>
+    public bool Provisional { get; init; }
     public required IReadOnlyList<ScoreReason> Reasons { get; init; }
     public required string EngineVersion { get; init; }
 }

@@ -93,16 +93,87 @@ public class ScoringEngineTests
     }
 
     [Fact]
-    public void Sin_datos_suficientes_no_hay_nota()
+    public void Sin_nutriscore_ni_tabla_nutricional_no_hay_nota()
     {
-        var sinNutri = _engine.Score(Product(grade: null));
-        var sinIngredientes = _engine.Score(Product(nova: null, ingredients: false));
+        var r = _engine.Score(Product(grade: null, nova: null, ingredients: false));
 
-        Assert.Null(sinNutri.Score);
-        Assert.Equal("Sin datos suficientes", sinNutri.Label);
-        Assert.Contains("tabla nutricional", sinNutri.Reasons.Single().Text);
-        Assert.Null(sinIngredientes.Score);
-        Assert.Contains("ingredientes", sinIngredientes.Reasons.Single().Text);
+        Assert.Null(r.Score);
+        Assert.Equal("Sin datos suficientes", r.Label);
+        Assert.Contains("tabla nutricional", r.Reasons.Single().Text);
+        Assert.False(r.Provisional);
+    }
+
+    [Theory]
+    [InlineData('a', 75)]   // 50 + 25
+    [InlineData('b', 63)]   // 37,5 + 25 = 62,5 -> 63
+    [InlineData('c', 50)]
+    [InlineData('d', 38)]
+    [InlineData('e', 25)]
+    public void Sin_ingredientes_nota_provisional_con_el_nutriscore(char grade, int expected)
+    {
+        var r = _engine.Score(Product(grade, nova: null, ingredients: false));
+
+        Assert.Equal(expected, r.Score);
+        Assert.True(r.Provisional);
+        Assert.Null(r.ProcessingPoints);
+        Assert.Contains(r.Reasons, x => x.Kind == ReasonKind.MissingData && x.Text.StartsWith("Nota provisional"));
+    }
+
+    [Fact]
+    public void Sin_nova_con_ingredientes_cuenta_la_mitad_del_procesado()
+    {
+        // B (37,5) + mitad del procesado (12,5) + sin aditivos (25) = 75
+        var r = _engine.Score(Product('b', nova: null));
+
+        Assert.Equal(75, r.Score);
+        Assert.True(r.Provisional);
+        Assert.Equal(12.5m, r.ProcessingPoints);
+    }
+
+    [Fact]
+    public void Con_todos_los_datos_no_es_provisional_y_el_nova_estimado_se_dice()
+    {
+        var r = _engine.Score(Product('b', nova: 3) with { NovaEstimated = true });
+
+        Assert.False(r.Provisional);
+        Assert.Contains(r.Reasons, x => x.Text == "Procesado (NOVA 3, estimado por los ingredientes)");
+    }
+
+    [Fact]
+    public void Sin_letra_se_calcula_el_nutriscore_con_la_tabla_nutricional()
+    {
+        // Galletas: 480 kcal, 30 g de azúcar, 10 g de saturadas, 0,8 g de sal -> E
+        var cookies = Product(grade: null, nova: 4, sugars: 30m, satFat: 10m, salt: 0.8m, fat: 22m) with { EnergyKcal100g = 480m, Proteins100g = 6m };
+        // Garbanzos cocidos: 120 kcal, 0,5 g de azúcar, 0,3 g de saturadas, 0,6 g de sal, 5 g de fibra, 7 g de proteína -> A
+        var chickpeas = Product(grade: null, nova: 3, sugars: 0.5m, satFat: 0.3m, salt: 0.6m, fat: 2m, fiber: 5m) with { EnergyKcal100g = 120m, Proteins100g = 7m };
+
+        Assert.Equal('E', ScoringEngine.ComputeGrade(cookies));
+        Assert.Equal('A', ScoringEngine.ComputeGrade(chickpeas));
+        var r = _engine.Score(chickpeas);
+        Assert.Contains(r.Reasons, x => x.Text == "Nutri-Score A (calculado con la tabla nutricional)");
+        Assert.False(r.Provisional);
+    }
+
+    [Fact]
+    public void No_se_calcula_el_nutriscore_donde_no_se_aplica_ni_con_datos_a_medias()
+    {
+        var wine = Product(grade: null, categories: ["en:beverages", "en:alcoholic-beverages", "en:wines"], sugars: 1m, satFat: 0m, salt: 0m)
+            with { EnergyKcal100g = 80m };
+        var noSalt = Product(grade: null, sugars: 1m, satFat: 0m) with { EnergyKcal100g = 80m };
+
+        Assert.Null(ScoringEngine.ComputeGrade(wine));
+        Assert.Null(ScoringEngine.ComputeGrade(noSalt));
+        Assert.Null(_engine.Score(wine).Score);
+    }
+
+    [Fact]
+    public void Las_bebidas_usan_su_tabla()
+    {
+        // Refresco: 42 kcal y 10,6 g de azúcar por 100 ml -> E en bebidas (en comida saldría C)
+        var soda = Product(grade: null, categories: ["en:beverages", "en:sodas"], sugars: 10.6m, satFat: 0m, salt: 0m) with { EnergyKcal100g = 42m };
+
+        Assert.Equal(NutriScoreKind.Beverage, NutriScore.KindFor(soda.Categories));
+        Assert.Equal('E', ScoringEngine.ComputeGrade(soda));
     }
 
     [Fact]
